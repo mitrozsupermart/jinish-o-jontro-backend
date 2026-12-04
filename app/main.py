@@ -67,11 +67,13 @@ async def seed_defaults():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await connect_db()
-    await seed_defaults()
+    try:
+        await connect_db()
+        await seed_defaults()
+    except Exception as exc:
+        print(f"Warning: Startup database initialization failed: {exc}")
     yield
     await close_db()
-
 
 app = FastAPI(title="Jinish O Jontro API", version="0.2.0", lifespan=lifespan)
 
