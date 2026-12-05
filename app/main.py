@@ -1,4 +1,4 @@
-﻿from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -76,6 +76,7 @@ async def lifespan(_: FastAPI):
     await close_db()
 
 app = FastAPI(title="Jinish O Jontro API", version="0.2.0", lifespan=lifespan)
+from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
 
 app.add_middleware(
     CORSMiddleware,
