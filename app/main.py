@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+﻿from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -87,6 +87,8 @@ app.add_middleware(
 )
 from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
 app.include_router(admin_catalog_orders_router)
+from app.google_auth import router as google_auth_router
+app.include_router(google_auth_router)
 
 
 def now_iso() -> str:
@@ -432,3 +434,4 @@ async def update_order_status(
     )
     updated = await db.orders.find_one({"id": order_id}, {"_id": 0})
     return updated
+
