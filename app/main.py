@@ -85,6 +85,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
+app.include_router(admin_catalog_orders_router)
 
 
 def now_iso() -> str:
