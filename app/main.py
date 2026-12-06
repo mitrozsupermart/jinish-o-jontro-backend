@@ -21,6 +21,7 @@ from app.google_auth import router as google_auth_router
 from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
 from app.uploads_and_autofill import router as uploads_router
 from app.wishlist import router as wishlist_router
+from app.app_customers import router as app_customers_router
 
 DEFAULT_SETTINGS = {
     "_id": "default",
@@ -98,6 +99,7 @@ app.add_middleware(
 
 app.include_router(delivery_router)
 app.include_router(wishlist_router)
+app.include_router(app_customers_router)
 app.include_router(uploads_router)
 app.include_router(admin_catalog_orders_router)
 app.include_router(google_auth_router)
@@ -339,3 +341,4 @@ async def get_order(order_id: str, claims: dict = Depends(require_customer)):
 async def admin_orders(limit: int = Query(default=300, le=500), _admin: dict = Depends(require_admin)):
     db = get_db()
     return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(length=limit)
+
