@@ -1,10 +1,14 @@
 ﻿"""
-Google sign-in for customers, for the Jinish O Jontro FastAPI backend on Render.
+Google sign-in for customers, wired to this backend (MongoDB + app.auth_utils).
 
-Adds: POST /api/auth/customer/google/token
-Body:  {"id_token": "<Google ID token from the Android app>"}
-Reply: the same shape as /api/auth/customer/email/otp/verify:
-       {"token": "<your customer JWT>", "customer": {"id": "...", "email": "...", "name": "..."}}
+  POST /api/auth/customer/google/token   {"id_token": "<Google ID token from the Android app>"}
+  -> {"token": "<customer JWT>", "customer": {"id", "email", "name"}}  (same as email OTP verify)
+
+A Google user with the same email as an existing OTP account signs into that same account.
+
+Needs in requirements.txt:   google-auth>=2.30
+Needs on Render (Environment):
+  GOOGLE_WEB_CLIENT_ID = 200319205599-635v8u0jp2a9dpbeo6mulubp52kfpkv5.apps.googleusercontent.com
 """
 
 import os
@@ -22,8 +26,7 @@ from app.db import get_db
 
 router = APIRouter()
 
-# The Android app asks Google for a token addressed to the WEB client ID (not the Android one),
-# so that is the audience to check here.
+# The Android app asks Google for a token addressed to the WEB client ID, so that is the audience.
 GOOGLE_WEB_CLIENT_ID = os.environ.get("GOOGLE_WEB_CLIENT_ID", "")
 
 _google_request = google_requests.Request()
@@ -31,43 +34,6 @@ _google_request = google_requests.Request()
 
 class GoogleTokenRequest(BaseModel):
     id_token: str = Field(min_length=20, max_length=4096)
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-async def find_or_create_customer(email: str, name: str) -> dict:
-    """Return the customer with this email, creating it if new."""
-    db = get_db()
-    clean_email = email.lower().strip()
-    clean_name = (name or "").strip() or clean_email.split("@")[0]
-
-    customer = await db.customers.find_one({"email": clean_email})
-    if not customer:
-        customer = {
-            "id": str(uuid4()),
-            "email": clean_email,
-            "name": clean_name,
-            "created_at": _now_iso(),
-        }
-        await db.customers.insert_one(customer)
-    elif clean_name and not customer.get("name"):
-        await db.customers.update_one({"id": customer["id"]}, {"$set": {"name": clean_name}})
-        customer["name"] = clean_name
-
-    return customer
-
-
-async def issue_customer_token(customer: dict) -> str:
-    """Return the customer JWT, matching /api/auth/customer/email/otp/verify."""
-    return create_access_token(
-        {
-            "sub": customer["id"],
-            "scope": "customer",
-            "email": customer["email"],
-        }
-    )
 
 
 def _verify(token: str) -> dict:
@@ -80,7 +46,6 @@ async def customer_google_token(body: GoogleTokenRequest):
         raise HTTPException(status_code=503, detail="Google sign-in is not configured on the server")
 
     try:
-        # Checks the signature, expiry, issuer (accounts.google.com) and audience.
         claims = await run_in_threadpool(_verify, body.id_token)
     except ValueError:
         raise HTTPException(status_code=401, detail="Google sign-in failed. Please try again.")
@@ -89,16 +54,23 @@ async def customer_google_token(body: GoogleTokenRequest):
     if not email or not claims.get("email_verified"):
         raise HTTPException(status_code=401, detail="Your Google account has no verified email.")
 
-    name = (claims.get("name") or claims.get("given_name") or "").strip()[:100]
+    db = get_db()
+    customer = await db.customers.find_one({"email": email})
+    if not customer:
+        name = (claims.get("name") or claims.get("given_name") or "").strip()[:100]
+        if len(name) < 2:
+            name = email.split("@")[0][:100]
+        customer = {
+            "id": str(uuid4()),
+            "email": email,
+            "name": name,
+            "auth_provider": "google",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        await db.customers.insert_one(customer)
 
-    customer = await find_or_create_customer(email, name)
-    token = await issue_customer_token(customer)
-
+    token = create_access_token({"sub": customer["id"], "scope": "customer", "email": customer["email"]})
     return {
         "token": token,
-        "customer": {
-            "id": str(customer["id"]),
-            "email": customer.get("email", email),
-            "name": customer.get("name") or name,
-        },
+        "customer": {"id": customer["id"], "email": customer["email"], "name": customer["name"]},
     }

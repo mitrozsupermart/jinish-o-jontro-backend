@@ -16,6 +16,11 @@ from app.auth_utils import (
 )
 from app.config import settings_env
 from app.db import close_db, connect_db, get_db
+from app.delivery import router as delivery_router
+from app.google_auth import router as google_auth_router
+from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
+from app.uploads_and_autofill import router as uploads_router
+from app.wishlist import router as wishlist_router
 
 DEFAULT_SETTINGS = {
     "_id": "default",
@@ -43,6 +48,11 @@ DEFAULT_SETTINGS = {
     "alert_volume": 0.8,
     "terms_text": "Pickup orders are held during the selected slot. Payment is made at the counter.",
     "privacy_text": "We use your account and order details strictly to fulfill your orders.",
+    "delivery_enabled": False,
+    "delivery_fee": 0,
+    "free_delivery_above": 0,
+    "min_delivery_order": 0,
+    "blocked_pincodes": [],
 }
 
 
@@ -75,8 +85,8 @@ async def lifespan(_: FastAPI):
     yield
     await close_db()
 
+
 app = FastAPI(title="Jinish O Jontro API", version="0.2.0", lifespan=lifespan)
-from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
 
 app.add_middleware(
     CORSMiddleware,
@@ -85,9 +95,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
+
+app.include_router(delivery_router)
+app.include_router(wishlist_router)
+app.include_router(uploads_router)
 app.include_router(admin_catalog_orders_router)
-from app.google_auth import router as google_auth_router
 app.include_router(google_auth_router)
 
 
@@ -128,23 +140,10 @@ class ProductCreateRequest(BaseModel):
     image_url: str = ""
     is_active: bool = True
     is_private: bool = False
-
-
-class OrderItemInput(BaseModel):
-    product_id: str
-    qty: int = Field(gt=0)
-
-
-class OrderCreateRequest(BaseModel):
-    items: list[OrderItemInput] = Field(min_length=1)
-    pickup_slot: str = ""
-    note: str = Field(default="", max_length=300)
-    lang: str = Field(default="en", max_length=10)
-
-
-class OrderStatusUpdateRequest(BaseModel):
-    status: str
-    cancel_reason: str = ""
+    images: list[str] = []
+    description: str = ""
+    description_bn: str = ""
+    deliverable: bool = True
 
 
 @app.get("/health")
@@ -316,74 +315,6 @@ async def create_product(payload: ProductCreateRequest, _admin: dict = Depends(r
     return product
 
 
-@app.post("/api/orders", status_code=status.HTTP_201_CREATED)
-async def create_order(req: OrderCreateRequest, claims: dict = Depends(require_customer)):
-    db = get_db()
-    customer = await db.customers.find_one({"id": claims["sub"]})
-    if not customer:
-        raise HTTPException(status_code=404, detail="Customer account not found")
-
-    deducted_items: list[dict] = []
-    subtotal = 0.0
-
-    for item in req.items:
-        updated = await db.products.find_one_and_update(
-            {
-                "id": item.product_id,
-                "is_active": True,
-                "stock": {"$gte": item.qty},
-            },
-            {"$inc": {"stock": -item.qty}},
-            return_document=True,
-        )
-        if not updated:
-            for prev in deducted_items:
-                await db.products.update_one({"id": prev["product_id"]}, {"$inc": {"stock": prev["qty"]}})
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Some items are out of stock or quantity changed. Refreshing basket.",
-            )
-
-        line_total = round(float(updated["price"]) * item.qty, 2)
-        subtotal = round(subtotal + line_total, 2)
-        deducted_items.append(
-            {
-                "product_id": updated["id"],
-                "name": updated["name"],
-                "name_bn": updated.get("name_bn", ""),
-                "unit": updated.get("unit", ""),
-                "price": updated["price"],
-                "qty": item.qty,
-                "line_total": line_total,
-            }
-        )
-
-    order_no = f"JOJ-{str(uuid4())[:6].upper()}"
-    order = {
-        "id": str(uuid4()),
-        "order_no": order_no,
-        "customer_id": customer["id"],
-        "customer_name": customer["name"],
-        "customer_email": customer["email"],
-        "items": deducted_items,
-        "subtotal": subtotal,
-        "total": subtotal,
-        "amount_paid": 0.0,
-        "payment_status": "unpaid",
-        "payment_method": None,
-        "status": "placed",
-        "pickup_slot": req.pickup_slot,
-        "note": req.note,
-        "lang": req.lang,
-        "after_hours": False,
-        "cancel_reason": "",
-        "created_at": now_iso(),
-    }
-    await db.orders.insert_one(order)
-    order.pop("_id", None)
-    return order
-
-
 @app.get("/api/orders/mine")
 async def my_orders(claims: dict = Depends(require_customer)):
     db = get_db()
@@ -408,30 +339,3 @@ async def get_order(order_id: str, claims: dict = Depends(require_customer)):
 async def admin_orders(limit: int = Query(default=300, le=500), _admin: dict = Depends(require_admin)):
     db = get_db()
     return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(length=limit)
-
-
-@app.patch("/api/admin/orders/{order_id}/status")
-async def update_order_status(
-    order_id: str,
-    req: OrderStatusUpdateRequest,
-    _admin: dict = Depends(require_admin),
-):
-    db = get_db()
-    order = await db.orders.find_one({"id": order_id})
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
-
-    if order.get("status") in ("completed", "cancelled"):
-        raise HTTPException(status_code=400, detail="Finished orders cannot be changed")
-
-    if req.status == "cancelled" and order.get("status") != "cancelled":
-        for item in order.get("items", []):
-            await db.products.update_one({"id": item["product_id"]}, {"$inc": {"stock": item["qty"]}})
-
-    await db.orders.update_one(
-        {"id": order_id},
-        {"$set": {"status": req.status, "cancel_reason": req.cancel_reason}},
-    )
-    updated = await db.orders.find_one({"id": order_id}, {"_id": 0})
-    return updated
-
