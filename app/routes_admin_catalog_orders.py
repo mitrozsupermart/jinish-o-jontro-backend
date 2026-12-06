@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+﻿from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -24,6 +24,10 @@ class ProductUpdateRequest(BaseModel):
     image_url: Optional[str] = None
     is_active: Optional[bool] = None
     is_private: Optional[bool] = None
+    images: Optional[list[str]] = None
+    description: Optional[str] = None
+    description_bn: Optional[str] = None
+    deliverable: Optional[bool] = None
 
 
 def _clean_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
