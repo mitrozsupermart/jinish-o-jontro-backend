@@ -5,7 +5,7 @@ Wired to this backend: MongoDB via app.db.get_db, auth via app.auth_utils.
 
 Route:
   GET /api/admin/app-customers   admin   ?limit=1000 (max 1000)
-       -> [ {"id", "email", "name", "phone", "created_at"}, ... ]  newest first
+       -> [ {"id", "email", "name", "phone", "created_at", "reset_requested", "has_password"}, ... ]  newest first
 
 main.py needs (see MAIN_PY_EDITS.txt, NEW EDIT F):
 
@@ -30,7 +30,7 @@ async def list_app_customers(
     cursor = (
         db.customers.find(
             {},
-            {"_id": 0, "id": 1, "email": 1, "name": 1, "phone": 1, "created_at": 1},
+            {"_id": 0, "id": 1, "email": 1, "name": 1, "phone": 1, "created_at": 1, "reset_requested": 1, "password_hash": 1},
         )
         .sort([("created_at", -1), ("_id", -1)])
         .limit(limit)
@@ -41,4 +41,6 @@ async def list_app_customers(
         r.setdefault("name", "")
         r.setdefault("phone", "")
         r.setdefault("created_at", "")
+        r.setdefault("reset_requested", False)
+        r["has_password"] = bool(r.pop("password_hash", None))
     return rows

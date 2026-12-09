@@ -72,5 +72,5 @@ async def customer_google_token(body: GoogleTokenRequest):
     token = create_access_token({"sub": customer["id"], "scope": "customer", "email": customer["email"]})
     return {
         "token": token,
-        "customer": {"id": customer["id"], "email": customer["email"], "name": customer["name"]},
+        "customer": {"id": customer["id"], "email": customer["email"], "name": customer["name"], "phone": customer.get("phone", "")},
     }
