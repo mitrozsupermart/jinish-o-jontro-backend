@@ -16,6 +16,7 @@ from app.auth_utils import (
 )
 from app.config import settings_env
 from app.db import close_db, connect_db, get_db
+from app.phone_auth import router as phone_auth_router
 from app.delivery import router as delivery_router
 from app.google_auth import router as google_auth_router
 from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
@@ -96,10 +97,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(phone_auth_router)
+app.include_router(app_customers_router)
 
 app.include_router(delivery_router)
 app.include_router(wishlist_router)
-app.include_router(app_customers_router)
 app.include_router(uploads_router)
 app.include_router(admin_catalog_orders_router)
 app.include_router(google_auth_router)
