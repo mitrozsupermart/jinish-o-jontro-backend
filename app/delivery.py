@@ -1,26 +1,4 @@
-﻿"""
-Home delivery (cash on delivery) + saved addresses + order payments.
-Wired to this backend: MongoDB via app.db.get_db, auth via app.auth_utils.
-
-Routes:
-  GET    /api/addresses                       customer  -> [Address, ...]
-  POST   /api/addresses                       customer  -> Address
-  PUT    /api/addresses/{address_id}          customer  -> Address
-  DELETE /api/addresses/{address_id}          customer  -> {"id": ..., "deleted": true}
-  POST   /api/orders                          customer  (replaces the one in main.py)
-         pickup orders behave exactly as before; adds order_type "delivery" + address_id
-  PATCH  /api/admin/orders/{order_id}/status  admin     (replaces the one in main.py)
-         adds "shipped" (delivery orders) with courier_name, tracking_number, tracking_url
-  PATCH  /api/admin/orders/{order_id}/payment admin     {"method": "cash"|"upi"|"cod", "amount": 123.0}
-
-Saved addresses live on the customer document ("addresses" list), so deleting the account
-deletes them too. Settings keys (delivery_enabled, delivery_fee, free_delivery_above,
-min_delivery_order, blocked_pincodes) are saved by your existing PUT /api/settings.
-
-main.py must include this router BEFORE any other router, so these routes win.
-"""
-
-import re
+﻿import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -29,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.auth_utils import require_admin, require_customer
 from app.db import get_db
+from app.private_lists import visible_product_ids
 
 router = APIRouter()
 
@@ -47,8 +26,6 @@ def now_iso() -> str:
 async def _settings() -> dict:
     return await get_db().settings.find_one({"_id": "default"}, {"_id": 0}) or {}
 
-
-# ---- Saved addresses --------------------------------------------------------------------
 
 class AddressIn(BaseModel):
     label: str = Field(default="Home", max_length=30)
@@ -139,8 +116,6 @@ async def delete_address(address_id: str, claims: dict = Depends(require_custome
     return {"id": address_id, "deleted": True}
 
 
-# ---- Orders -----------------------------------------------------------------------------
-
 class OrderItemInput(BaseModel):
     product_id: str
     qty: int = Field(gt=0)
@@ -164,7 +139,6 @@ def delivery_fee_for(settings: dict, item_total: float) -> float:
 
 
 async def _delivery_fields(customer: dict, req: OrderCreateRequest, products: list[dict], item_total: float) -> dict:
-    """Checks a delivery order and returns the fields to store. Raises 400 with a readable reason."""
     kind = (req.order_type or "pickup").strip().lower()
     if kind not in ("pickup", "delivery"):
         raise HTTPException(status_code=400, detail="order_type must be pickup or delivery")
@@ -219,6 +193,13 @@ async def create_order(req: OrderCreateRequest, claims: dict = Depends(require_c
     async def restock():
         for prev in deducted_items:
             await db.products.update_one({"id": prev["product_id"]}, {"$inc": {"stock": prev["qty"]}})
+
+    wanted_ids = [i.product_id for i in req.items]
+    if set(wanted_ids) - await visible_product_ids(customer["id"], wanted_ids):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Some items are out of stock or quantity changed. Refreshing basket.",
+        )
 
     for item in req.items:
         updated = await db.products.find_one_and_update(
