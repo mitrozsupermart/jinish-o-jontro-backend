@@ -7,7 +7,6 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.auth_utils import (
     create_access_token,
-    get_optional_customer,
     hash_password,
     require_admin,
     require_customer,
@@ -17,6 +16,7 @@ from app.auth_utils import (
 from app.config import settings_env
 from app.db import close_db, connect_db, get_db
 from app.phone_auth import router as phone_auth_router
+from app.private_lists import router as private_lists_router
 from app.delivery import router as delivery_router
 from app.google_auth import router as google_auth_router
 from app.routes_admin_catalog_orders import router as admin_catalog_orders_router
@@ -98,6 +98,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(phone_auth_router)
+app.include_router(private_lists_router)
 app.include_router(app_customers_router)
 
 app.include_router(delivery_router)
@@ -293,17 +294,6 @@ async def admin_me(claims: dict = Depends(require_admin)):
     return user
 
 
-@app.get("/api/products")
-async def list_products(
-    include_inactive: bool = Query(default=False),
-    _customer: dict | None = Depends(get_optional_customer),
-):
-    db = get_db()
-    query = {} if include_inactive else {"is_active": True, "is_private": {"$ne": True}}
-    docs = await db.products.find(query, {"_id": 0}).to_list(length=500)
-    return docs
-
-
 @app.post("/api/products", status_code=status.HTTP_201_CREATED)
 async def create_product(payload: ProductCreateRequest, _admin: dict = Depends(require_admin)):
     db = get_db()
@@ -343,4 +333,3 @@ async def get_order(order_id: str, claims: dict = Depends(require_customer)):
 async def admin_orders(limit: int = Query(default=300, le=500), _admin: dict = Depends(require_admin)):
     db = get_db()
     return await db.orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(length=limit)
-
